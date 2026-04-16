@@ -1,0 +1,1378 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>🚴 Otimizador de Rotas</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root {
+  --shopee: #ee4d2d;
+  --shopee2: #ff6b35;
+  --bg: #0d1117;
+  --surface: #161b22;
+  --surface2: #21262d;
+  --border: #30363d;
+  --text: #e6edf3;
+  --muted: #7d8590;
+  --green: #2ea043;
+  --blue: #1f6feb;
+  --yellow: #d29922;
+}
+* { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html,body { height:100%; overflow:hidden; background:var(--bg); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; }
+
+/* LAYOUT */
+#app { display:flex; flex-direction:column; height:100vh; }
+#header {
+  background: linear-gradient(90deg, #c0341d, var(--shopee));
+  padding: 8px 12px;
+  display: flex; align-items: center; justify-content: space-between;
+  flex-shrink: 0; z-index: 500;
+  box-shadow: 0 2px 12px rgba(238,77,45,0.4);
+}
+#header h1 { font-size:14px; font-weight:700; display:flex; align-items:center; gap:6px; }
+#header-stats { font-size:10px; text-align:right; line-height:1.5; }
+#header-stats strong { color:#fff; }
+
+#map-wrap { position:relative; flex:1; min-height:0; overflow:hidden; background:#e8e0d8; }
+
+/* GPS DOT com cone de navegação */
+.my-dot {
+  width:20px; height:20px;
+  background:#3498db; border:3px solid #fff;
+  border-radius:50%;
+  box-shadow:0 0 0 5px rgba(52,152,219,0.3);
+  animation: pulse 2s infinite;
+  position: relative;
+  z-index: 9999 !important;
+  overflow: visible !important;
+}
+/* Cone direcional — fica acima da bolinha, apontando na direção do movimento */
+.my-cone {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-bottom: 3px;
+  width: 0; height: 0;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-bottom: 14px solid rgba(52,152,219,0.95);
+  filter: drop-shadow(0 -1px 3px rgba(0,0,0,0.4));
+  z-index: 9999 !important;
+}
+@keyframes pulse {
+  0%,100%{box-shadow:0 0 0 4px rgba(52,152,219,0.3)}
+  50%{box-shadow:0 0 0 10px rgba(52,152,219,0.05)}
+}
+
+/* STATUS BAR */
+#status-bar {
+  position:absolute; top:8px; left:50%; transform:translateX(-50%);
+  background:rgba(13,17,23,0.92); backdrop-filter:blur(10px);
+  border:1px solid var(--border); border-radius:20px;
+  padding:4px 14px; font-size:10px; white-space:nowrap; z-index:1000;
+  pointer-events:none;
+}
+
+/* Leaflet popup personalizado */
+.leaflet-popup-content-wrapper {
+  border-radius: 10px !important;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.3) !important;
+  padding: 0 !important;
+}
+.leaflet-popup-content {
+  margin: 12px 14px !important;
+  min-width: 200px;
+}
+.leaflet-popup-tip-container { display: block; }
+.lp-title { font-size: 13px; font-weight: 800; color: #111; margin-bottom: 2px; line-height: 1.3; }
+.lp-sub   { font-size: 10px; color: #777; margin-bottom: 10px; }
+.lp-track { font-size: 9px; color: #aaa; margin-bottom: 10px; }
+.lp-btns  { display: flex; gap: 6px; margin-bottom: 8px; }
+.lp-btns button { flex:1; border:none; border-radius:7px; padding:7px 4px; font-size:11px; font-weight:700; cursor:pointer; }
+.lp-btn-nav { background: #1f6feb; color:#fff; }
+.lp-btn-ok  { background: #2ea043; color:#fff; }
+.lp-pkgs-title { font-size:10px; font-weight:700; color:#555; margin-bottom:4px; }
+.lp-pkg { display:flex; align-items:center; gap:6px; font-size:9px; color:#555; padding:3px 0; border-bottom:1px solid #f0f0f0; }
+.lp-pkg:last-child { border-bottom:none; }
+.lp-pkg-done { opacity:0.4; text-decoration:line-through; }
+.lp-pkg button { background:#2ea043; color:#fff; border:none; border-radius:4px; padding:2px 6px; font-size:9px; cursor:pointer; flex-shrink:0; }
+
+/* ─── GPS VOZ – barra no topo do mapa ─── */
+#nav-banner {
+  position: fixed;
+  top: calc(44px + 46px); left: 8px; right: 8px;
+  background: linear-gradient(90deg, rgba(31,111,235,0.95), rgba(0,80,180,0.92));
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(100,160,255,0.3);
+  border-radius: 12px;
+  padding: 8px 12px;
+  z-index: 1001;
+  display: none;
+  animation: slideDown 0.3s ease;
+  box-shadow: 0 4px 18px rgba(0,0,0,0.4);
+}
+#nav-banner.active { display: flex; align-items: center; gap: 8px; }
+@keyframes slideDown { from { opacity:0; transform:translateY(-8px); } to { opacity:1; transform:none; } }
+#nav-banner-icon { font-size: 22px; flex-shrink: 0; }
+#nav-banner-text { flex: 1; }
+#nav-banner-dir  { font-size: 13px; font-weight: 800; color: #fff; }
+#nav-banner-dist { font-size: 10px; color: rgba(255,255,255,0.75); margin-top: 1px; }
+
+/* FAB BUTTONS — fixed, nunca giram com o mapa */
+#fabs {
+  position:fixed; right:12px; bottom:16px; z-index:1000;
+  display:flex; flex-direction:column; gap:10px;
+  align-items:center;
+  transition: bottom 0.25s ease;
+}
+.fab {
+  width:50px; height:50px; border-radius:50%; border:none;
+  font-size:20px; cursor:pointer;
+  display:flex; align-items:center; justify-content:center;
+  transition: transform 0.12s, box-shadow 0.12s;
+  position: relative;
+}
+.fab:active { transform:scale(0.88) translateY(2px); }
+
+/* Fullscreen */
+#fab-fullscreen {
+  background: linear-gradient(145deg, #2a2f3a, #1a1f2a);
+  box-shadow: 0 6px 0 #0d1117, 0 8px 20px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.08);
+  border: 1px solid #363d4a;
+  font-size:16px; color:#8b9ab0;
+  width:42px; height:42px;
+}
+#fab-fullscreen:active { box-shadow: 0 2px 0 #0d1117, 0 4px 12px rgba(0,0,0,0.5); }
+
+/* Compass */
+#fab-compass {
+  background: linear-gradient(145deg, #2a2f3a, #1a1f2a);
+  box-shadow: 0 6px 0 #0d1117, 0 8px 20px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.08);
+  border: 1px solid #363d4a;
+  font-size:18px;
+  width:42px; height:42px;
+}
+#fab-compass.on {
+  background: linear-gradient(145deg, #1a3a1a, #0d2a0d);
+  box-shadow: 0 6px 0 #061006, 0 8px 24px rgba(0,200,80,0.3), inset 0 1px 0 rgba(100,255,100,0.1);
+  border-color: #2ea043;
+}
+#fab-compass:active { box-shadow: 0 2px 0 #0d1117, 0 4px 12px rgba(0,0,0,0.5); }
+
+/* Voice */
+#fab-voice {
+  background: linear-gradient(145deg, #2d2d2d, #1a1a1a);
+  box-shadow: 0 6px 0 #0a0a0a, 0 8px 20px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.06);
+  border: 1px solid #3a3a3a;
+  font-size:20px;
+}
+#fab-voice.on {
+  background: linear-gradient(145deg, #1e4a28, #0f2a15);
+  box-shadow: 0 6px 0 #061008, 0 8px 24px rgba(0,180,80,0.35), inset 0 1px 0 rgba(100,255,120,0.12);
+  border-color: #2ea043;
+}
+#fab-voice:active { box-shadow: 0 2px 0 #0a0a0a, 0 4px 12px rgba(0,0,0,0.5); }
+
+/* Location */
+#fab-me {
+  background: linear-gradient(145deg, #3a7aff, #1a4fd4);
+  box-shadow: 0 6px 0 #0d2a7a, 0 8px 24px rgba(30,100,255,0.45), inset 0 1px 0 rgba(255,255,255,0.15);
+  border: 1px solid #4a8aff;
+}
+#fab-me:active { box-shadow: 0 2px 0 #0d2a7a, 0 4px 12px rgba(30,100,255,0.3); }
+
+/* Next */
+#fab-next {
+  background: linear-gradient(145deg, #ff6a3d, #cc3a10);
+  box-shadow: 0 6px 0 #7a1a00, 0 8px 24px rgba(238,77,45,0.45), inset 0 1px 0 rgba(255,255,255,0.15);
+  border: 1px solid #ff7a4d;
+  width:54px; height:54px; font-size:22px;
+}
+#fab-next:active { box-shadow: 0 2px 0 #7a1a00, 0 4px 12px rgba(238,77,45,0.3); }
+
+/* Mapa normal */
+#map-wrap { overflow: hidden; background: #e8e0d8; }
+#map {
+  width: 100% !important;
+  height: 100% !important;
+  margin-left: 0 !important;
+  margin-top: 0 !important;
+}
+
+/* BOTTOM PANEL */
+#panel-container {
+  position:relative;
+  background:var(--surface);
+  border-top:1px solid var(--border);
+  flex-shrink:0;
+  display:flex; flex-direction:column;
+  transition: height 0.25s ease;
+  height: 42vh;
+  min-height: 44px;
+  max-height: 85vh;
+  z-index:300;
+}
+#panel-drag-handle {
+  width:100%; height:20px; cursor:ns-resize;
+  display:flex; align-items:center; justify-content:center;
+  flex-shrink:0; user-select:none;
+}
+#panel-drag-handle::before {
+  content:'';
+  width:36px; height:4px;
+  background:var(--border); border-radius:2px;
+}
+#panel-snap-btns {
+  position:absolute; right:10px; top:4px;
+  display:flex; gap:4px; z-index:10;
+}
+.snap-btn {
+  background:var(--surface2); border:1px solid var(--border);
+  color:var(--muted); border-radius:5px;
+  padding:2px 6px; font-size:11px; cursor:pointer;
+}
+.snap-btn.active { background:var(--shopee); color:#fff; border-color:var(--shopee); }
+
+#panel-tabs {
+  display:flex; flex-shrink:0;
+  border-bottom:1px solid var(--border);
+  background:var(--bg);
+}
+.tab { flex:1; padding:8px 4px; border:none; background:transparent;
+  color:var(--muted); font-size:11px; font-weight:600; cursor:pointer;
+  border-bottom:2px solid transparent; transition:all 0.15s; }
+.tab.active { color:var(--shopee); border-bottom-color:var(--shopee); }
+
+#panel-scroll { flex:1; overflow-y:auto; overflow-x:hidden; padding:6px; }
+#panel-scroll::-webkit-scrollbar { width:4px; }
+#panel-scroll::-webkit-scrollbar-track { background:transparent; }
+#panel-scroll::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+
+/* PROGRESS */
+#prog-bar { height:3px; background:var(--surface2); flex-shrink:0; }
+#prog-fill { height:100%; background:linear-gradient(90deg,var(--shopee),var(--green)); transition:width 0.4s; }
+
+/* STOP CARDS */
+.stop-card {
+  background:var(--surface2); border:1px solid var(--border);
+  border-radius:10px; padding:8px 10px; margin-bottom:5px;
+  cursor:pointer; transition:all 0.15s; display:flex; align-items:flex-start; gap:8px;
+}
+.stop-card:active { transform:scale(0.98); }
+.stop-card.is-next { border-color:var(--shopee); background:#1c1210; }
+.stop-card.is-done { opacity:0.38; }
+
+.stop-num {
+  min-width:28px; height:28px; border-radius:50%;
+  display:flex; align-items:center; justify-content:center;
+  font-size:11px; font-weight:800; flex-shrink:0; margin-top:1px;
+  background:var(--shopee); color:#fff;
+}
+.stop-num.done { background:var(--green); }
+
+.stop-body { flex:1; min-width:0; }
+.stop-addr { font-size:11px; font-weight:600; line-height:1.3; }
+.stop-meta { font-size:10px; color:var(--muted); margin-top:2px; }
+.stop-pkgs { margin-top:4px; display:flex; flex-direction:column; gap:2px; }
+.pkg-pill {
+  background:var(--surface); border:1px solid var(--border);
+  border-radius:5px; padding:2px 6px; font-size:9px; color:var(--muted);
+  display:flex; align-items:center; gap:4px;
+}
+.pkg-pill.done-pill { opacity:0.4; text-decoration:line-through; }
+.pkg-count-badge {
+  background:var(--shopee); color:#fff; border-radius:10px;
+  padding:0 6px; font-size:9px; font-weight:700; margin-left:4px;
+}
+
+.stop-right { display:flex; flex-direction:column; align-items:flex-end; gap:4px; flex-shrink:0; }
+.stop-dist { font-size:9px; color:var(--shopee); font-weight:700; }
+.stop-actions { display:flex; gap:4px; }
+.btn-s {
+  border:none; border-radius:7px; padding:5px 8px;
+  font-size:11px; cursor:pointer; font-weight:700; transition:transform 0.1s;
+}
+.btn-s:active { transform:scale(0.9); }
+.btn-nav { background:var(--blue); color:#fff; }
+.btn-ok { background:var(--green); color:#fff; }
+.next-badge {
+  background:var(--shopee); color:#fff; border-radius:4px;
+  padding:1px 5px; font-size:9px; font-weight:700;
+}
+
+/* UPLOAD SCREEN */
+#upload-screen {
+  position:fixed; inset:0; background:var(--bg);
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:14px; padding:24px; z-index:9999;
+}
+#upload-screen h2 { font-size:22px; color:var(--shopee); font-weight:800; }
+#upload-screen p { color:var(--muted); font-size:13px; text-align:center; max-width:300px; line-height:1.5; }
+.big-btn {
+  background:linear-gradient(135deg, #c0341d, var(--shopee));
+  color:#fff; border:none; border-radius:14px;
+  padding:14px 28px; font-size:15px; font-weight:700;
+  cursor:pointer; width:100%; max-width:300px;
+  box-shadow:0 6px 20px rgba(238,77,45,0.4);
+}
+.ghost-btn {
+  background:transparent; color:var(--muted);
+  border:1px solid var(--border); border-radius:10px;
+  padding:10px 20px; font-size:13px; cursor:pointer;
+  width:100%; max-width:300px;
+}
+
+/* LOADING */
+#loading {
+  display:none; position:fixed; inset:0;
+  background:rgba(13,17,23,0.85); z-index:8888;
+  align-items:center; justify-content:center; flex-direction:column; gap:14px;
+}
+.spin {
+  width:42px; height:42px; border:3px solid var(--border);
+  border-top-color:var(--shopee); border-radius:50%;
+  animation:spin 0.7s linear infinite;
+}
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* INFO TAB */
+.stat-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:4px; }
+.stat-box {
+  background:var(--surface2); border:1px solid var(--border);
+  border-radius:10px; padding:12px; text-align:center;
+}
+.stat-val { font-size:24px; font-weight:800; }
+.stat-lbl { font-size:10px; color:var(--muted); margin-top:2px; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- UPLOAD -->
+  <div id="upload-screen">
+    <div style="font-size:52px">🚴</div>
+    <h2>Otimizador de Rotas</h2>
+    <p>Carregue sua planilha da Shopee (.xlsx) ou use os dados de hoje</p>
+    <input type="file" id="file-input" accept=".xlsx,.xls" style="display:none">
+    <button class="big-btn" onclick="document.getElementById('file-input').click()">📂 Carregar Planilha (.xlsx)</button>
+    <button class="ghost-btn" onclick="startApp(DEFAULT_PACKAGES)">▶ Dados de hoje (147 pacotes)</button>
+  </div>
+
+  <!-- LOADING -->
+  <div id="loading">
+    <div class="spin"></div>
+    <div style="font-size:12px;color:var(--muted)">Otimizando rota...</div>
+  </div>
+
+  <!-- HEADER -->
+  <div id="header">
+    <div>
+      <h1>🚴 Otimizador de Rotas</h1>
+      <div style="font-size:9px;color:rgba(255,255,255,0.6)" id="at-id">—</div>
+    </div>
+    <div id="header-stats">Aguardando...</div>
+  </div>
+
+  <!-- MAP -->
+  <div id="map-wrap">
+    <div id="map"></div>
+    <div id="status-bar">📍 Aguardando GPS...</div>
+
+    <!-- GPS VOZ BANNER -->
+    <div id="nav-banner">
+      <div id="nav-banner-icon">⬆️</div>
+      <div id="nav-banner-text">
+        <div id="nav-banner-dir">Aguardando...</div>
+        <div id="nav-banner-dist"></div>
+      </div>
+    </div>
+
+    <!-- Popup via Leaflet native bindPopup() -->
+
+    <div id="fabs">
+      <!-- Fullscreen -->
+      <button class="fab" id="fab-fullscreen" onclick="toggleFullscreen()" title="Fullscreen">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#8b9ab0" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/>
+          <line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>
+        </svg>
+      </button>
+      <!-- Bússola (rotação automática ligada por padrão) -->
+      <button class="fab" id="fab-compass" onclick="toggleMapRotation()" title="Rotação automática do mapa">
+        <svg viewBox="0 0 40 40" width="26" height="26" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="20" cy="20" r="17" fill="none" stroke="#4a5568" stroke-width="2"/>
+          <circle cx="20" cy="20" r="13" fill="rgba(255,255,255,0.04)" stroke="#2d3748" stroke-width="1"/>
+          <polygon points="20,6 23,20 20,18 17,20" fill="#ff4d4d"/>
+          <polygon points="20,34 17,20 20,22 23,20" fill="#6b7280"/>
+          <circle cx="20" cy="20" r="2.5" fill="#fff" opacity="0.9"/>
+          <text x="20" y="5.5" text-anchor="middle" font-size="4.5" fill="#ff4d4d" font-weight="bold" font-family="sans-serif">N</text>
+          <text x="20" y="38" text-anchor="middle" font-size="4" fill="#6b7280" font-family="sans-serif">S</text>
+          <text x="36.5" y="21" text-anchor="middle" font-size="4" fill="#6b7280" font-family="sans-serif">L</text>
+          <text x="3.5" y="21" text-anchor="middle" font-size="4" fill="#6b7280" font-family="sans-serif">O</text>
+        </svg>
+      </button>
+      <!-- Voz (ligado por padrão) -->
+      <button class="fab" id="fab-voice" onclick="toggleVoice()" title="GPS por voz">
+        <svg id="svg-voice" viewBox="0 0 24 24" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M11 5L6 9H2v6h4l5 4V5z" fill="rgba(93,223,138,0.25)" stroke="#5ddf8a" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" stroke="#5ddf8a" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" stroke="#5ddf8a" stroke-width="1.8" stroke-linecap="round" opacity="0.6"/>
+        </svg>
+      </button>
+      <!-- Localização -->
+      <button class="fab" id="fab-me" onclick="centerMe()" title="Minha posição">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="12" cy="12" r="3.5" fill="white" opacity="0.95"/>
+          <circle cx="12" cy="12" r="7" stroke="rgba(255,255,255,0.55)" stroke-width="1.5" fill="none"/>
+          <line x1="12" y1="1" x2="12" y2="5.5" stroke="white" stroke-width="2.2" stroke-linecap="round" opacity="0.9"/>
+          <line x1="12" y1="18.5" x2="12" y2="23" stroke="white" stroke-width="2.2" stroke-linecap="round" opacity="0.9"/>
+          <line x1="1" y1="12" x2="5.5" y2="12" stroke="white" stroke-width="2.2" stroke-linecap="round" opacity="0.9"/>
+          <line x1="18.5" y1="12" x2="23" y2="12" stroke="white" stroke-width="2.2" stroke-linecap="round" opacity="0.9"/>
+        </svg>
+      </button>
+      <!-- Próxima parada -->
+      <button class="fab" id="fab-next" onclick="goNext()" title="Próximo">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 2C8.69 2 6 4.69 6 8c0 4.5 6 12 6 12s6-7.5 6-12c0-3.31-2.69-6-6-6z"
+                fill="rgba(255,255,255,0.22)" stroke="rgba(255,255,255,0.9)" stroke-width="1.6"/>
+          <circle cx="12" cy="8" r="2.2" fill="white"/>
+          <polyline points="9,16 12,21 15,16" stroke="rgba(255,255,255,0.75)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- BOTTOM PANEL -->
+  <div id="panel-container">
+    <div id="panel-drag-handle"></div>
+    <div id="panel-snap-btns">
+      <button class="snap-btn" id="snap-min" onclick="snapPanel('min')">▼</button>
+      <button class="snap-btn active" id="snap-mid" onclick="snapPanel('mid')">▬</button>
+      <button class="snap-btn" id="snap-max" onclick="snapPanel('max')">▲</button>
+    </div>
+    <div id="prog-bar"><div id="prog-fill" style="width:0%"></div></div>
+    <div id="panel-tabs">
+      <button class="tab active" onclick="setTab('rota')">🗺 Rota</button>
+      <button class="tab" onclick="setTab('todos')">📦 Todos</button>
+      <button class="tab" onclick="setTab('info')">📊 Resumo</button>
+    </div>
+    <div id="panel-scroll"></div>
+  </div>
+
+</div>
+
+<script>
+// ══════════════════════════════════════════════════════════
+// DEFAULT DATA
+// ══════════════════════════════════════════════════════════
+const DEFAULT_PACKAGES = [{"id":1,"tracking":"BR265747988797A","address":"Rua Pernambuco, 1177","neighborhood":"Centro","lat":-20.289921,"lng":-50.399578},{"id":2,"tracking":"BR2669928225344","address":"Rua Poços de Caldas, 103","neighborhood":"Conjunto Habitacional Doutor","lat":-20.287701,"lng":-50.4123},{"id":3,"tracking":"BR262640654264X","address":"Rua Poços de Caldas, 133","neighborhood":"Doutor Gilmar","lat":-20.287701,"lng":-50.412102},{"id":4,"tracking":"BR264704014211W","address":"Rua Arraial do Cabo, 241","neighborhood":"Jd Doutor Gilmar","lat":-20.290131,"lng":-50.413754},{"id":5,"tracking":"BR2640215878755","address":"Rua Águas de São Lourenço, 60","neighborhood":"Cohab Doutor Gilmar","lat":-20.285999,"lng":-50.410999},{"id":6,"tracking":"BR265177154500K","address":"Avenida Amazonas, 683","neighborhood":"Centro","lat":-20.283315,"lng":-50.399678},{"id":7,"tracking":"BR265114830904Y","address":"Rua Santa Catarina, 1169","neighborhood":"Centro","lat":-20.290012,"lng":-50.397801},{"id":8,"tracking":"BR263331698859V","address":"Rua Caldas Novas, 159","neighborhood":"Doutor Gilmar","lat":-20.287788,"lng":-50.411814},{"id":9,"tracking":"BR2637477649973","address":"Rua Arraial do Cabo, 144","neighborhood":"Cohab Dr. Gilmar","lat":-20.290143,"lng":-50.414262},{"id":10,"tracking":"BR2641165677062","address":"Rua Ilha Bela, 117","neighborhood":"COHAB DR GILMAR ALVES","lat":-20.288401,"lng":-50.412498},{"id":11,"tracking":"BR269194767812R","address":"Rua Pará, 346","neighborhood":"Jardim Santos Reis","lat":-20.2868,"lng":-50.4058},{"id":12,"tracking":"BR261737684825B","address":"Travessa Ribeirão Preto, 69","neighborhood":"Centro","lat":-20.288673,"lng":-50.399876},{"id":13,"tracking":"BR267547204811U","address":"Rua Pernambuco, 1046","neighborhood":"Centro","lat":-20.282767,"lng":-50.394503},{"id":14,"tracking":"BR264094603665L","address":"Rua Goiás, 364","neighborhood":"Centro","lat":-20.286009,"lng":-50.402893},{"id":15,"tracking":"BR263709510526Z","address":"Avenida São Paulo, 151","neighborhood":"Vila Santa Clara","lat":-20.285078,"lng":-50.40541},{"id":16,"tracking":"BR2654424031916","address":"Travessa Ribeirão Preto, 83","neighborhood":"Centro","lat":-20.286568,"lng":-50.404243},{"id":17,"tracking":"BR2662882963540","address":"Avenida Amazonas, 759","neighborhood":"Centro","lat":-20.289433,"lng":-50.402592},{"id":18,"tracking":"BR261682904245Z","address":"Rua Distrito Federal, 323","neighborhood":"Jardim Santos Reis","lat":-20.286374,"lng":-50.404064},{"id":19,"tracking":"BR261960010196I","address":"Rua Pará, 346","neighborhood":"Jardim Santos Reis","lat":-20.2868,"lng":-50.4058},{"id":20,"tracking":"BR260434197408Q","address":"Rua Rio Grande Do Sul, 1313","neighborhood":"Centro","lat":-20.290163,"lng":-50.39966},{"id":21,"tracking":"BR266147684324Y","address":"Rua Água Lindas de Goiás, 58","neighborhood":"Doutor Gilmar Alves Ferreira","lat":-20.286432,"lng":-50.411377},{"id":22,"tracking":"BR2601966950723","address":"Rua Ilha Bela, 155","neighborhood":"Conjunto Habitacional","lat":-20.288601,"lng":-50.412498},{"id":23,"tracking":"BR260218923818D","address":"Rua Amapá, 57","neighborhood":"Vila Santa Clara","lat":-20.288023,"lng":-50.401306},{"id":24,"tracking":"BR262350180373Z","address":"Rua Santa Catarina, 544","neighborhood":"Jardim Santos Reis","lat":-20.288134,"lng":-50.401878},{"id":25,"tracking":"BR268518988455P","address":"Avenida São Paulo, 878","neighborhood":"Centro","lat":-20.287574,"lng":-50.398892},{"id":26,"tracking":"BR268237759478M","address":"Rua Santa Catarina, 544","neighborhood":"Jardim Santos Reis","lat":-20.286674,"lng":-50.400972},{"id":27,"tracking":"BR263105558581G","address":"Rua Rio Grande do Sul, 843","neighborhood":"Jardim Santos Reis","lat":-20.288405,"lng":-50.403525},{"id":28,"tracking":"BR261084456721V","address":"Rua Santa Catarina, 1382","neighborhood":"Centro","lat":-20.2901,"lng":-50.397701},{"id":29,"tracking":"BR2625157108866","address":"Rua Paraná, 836","neighborhood":"Centro","lat":-20.287651,"lng":-50.400333},{"id":30,"tracking":"BR260572791175R","address":"Avenida Amazonas, 654","neighborhood":"Centro","lat":-20.288401,"lng":-50.401901},{"id":31,"tracking":"BR266823453497X","address":"Rua Mato Grosso, 368","neighborhood":"Centro","lat":-20.286465,"lng":-50.40198},{"id":32,"tracking":"BR265276070819Y","address":"Rua Santa Catarina, 1331","neighborhood":"Centro","lat":-20.289835,"lng":-50.398151},{"id":33,"tracking":"BR262539884919C","address":"Travessa Ribeirão Preto, 14","neighborhood":"Centro","lat":-20.288692,"lng":-50.399975},{"id":34,"tracking":"BR261345871217E","address":"Rua Itatiba, 19","neighborhood":"Ângelo Parminondi","lat":-20.287701,"lng":-50.387518},{"id":35,"tracking":"BR266827382250U","address":"Rua Poços de Caldas, 103","neighborhood":"Conjunto Habitacional Doutor","lat":-20.287701,"lng":-50.4123},{"id":36,"tracking":"BR262208452693J","address":"Rua Goiás, 340","neighborhood":"Centro","lat":-20.286739,"lng":-50.403478},{"id":37,"tracking":"BR269215190525T","address":"Rua Vitória, 90","neighborhood":"Jardim Estrela","lat":-20.283652,"lng":-50.393511},{"id":38,"tracking":"BR2649175274579","address":"Rua Pernambuco, 1240","neighborhood":"Centro","lat":-20.2903,"lng":-50.399899},{"id":39,"tracking":"BR269495092057Z","address":"Rua Paraná, 369","neighborhood":"Jardim Santos Reis","lat":-20.286502,"lng":-50.402746},{"id":40,"tracking":"BR265365161445S","address":"Rua Paraná, 1045","neighborhood":"Jardim Santos Reis","lat":-20.288577,"lng":-50.398352},{"id":41,"tracking":"BR265307161029Z","address":"Rua Poços de Caldas, 103","neighborhood":"Conjunto Habitacional Doutor","lat":-20.287859,"lng":-50.412403},{"id":42,"tracking":"BR269284472868A","address":"Rua Arraial do Cabo, 241","neighborhood":"Jd Doutor Gilmar","lat":-20.290131,"lng":-50.413754},{"id":43,"tracking":"BR260467093245F","address":"Rua Arraial do Cabo, 264","neighborhood":"Doutor Gilmar","lat":-20.290199,"lng":-50.4133},{"id":44,"tracking":"BR265952904663M","address":"Rua Arraial do Cabo, 241","neighborhood":"Jd Doutor Gilmar","lat":-20.290131,"lng":-50.413754},{"id":45,"tracking":"BR262282889178P","address":"Rua Pernambuco, 1238","neighborhood":"Centro","lat":-20.2903,"lng":-50.399899},{"id":46,"tracking":"BR261302279646C","address":"Rua Paraná, 769","neighborhood":"Centro","lat":-20.287416,"lng":-50.400857},{"id":47,"tracking":"BR2644769164932","address":"Rua Santa Catarina, 454","neighborhood":"Centro","lat":-20.286501,"lng":-50.4058},{"id":48,"tracking":"BR264664461620A","address":"Rua Goiás, 486","neighborhood":"Centro","lat":-20.286095,"lng":-50.40279},{"id":49,"tracking":"BR264244599831B","address":"Rua Paraná, 166","neighborhood":"Jardim Santos Reis","lat":-20.286069,"lng":-50.404756},{"id":50,"tracking":"BR2699352264364","address":"Rua Mato Grosso, 459","neighborhood":"Vila Santa Clara","lat":-20.287157,"lng":-50.402412},{"id":51,"tracking":"BR265535376134A","address":"Rua Distrito Federal, 480","neighborhood":"Jardim Santos Reis","lat":-20.287557,"lng":-50.404939},{"id":52,"tracking":"BR260138274459Y","address":"Rua Populina, 128","neighborhood":"Residencial Vale do Sol","lat":-20.285601,"lng":-50.405899},{"id":53,"tracking":"BR269124542385D","address":"Rua Pará, 156","neighborhood":"Vila Santa Clara","lat":-20.285276,"lng":-50.404759},{"id":54,"tracking":"BR268981014817U","address":"Rua Pernambuco, 1177","neighborhood":"Centro","lat":-20.289921,"lng":-50.399578},{"id":55,"tracking":"BR2602981887682","address":"Rua Brasil, 966","neighborhood":"Centro","lat":-20.283606,"lng":-50.398545},{"id":56,"tracking":"BR263320840391L","address":"Rua Brasil, 676","neighborhood":"Centro","lat":-20.285952,"lng":-50.39978},{"id":57,"tracking":"BR267438201458E","address":"Travessa Porto Alegre, 116","neighborhood":"Jardim São Paulo","lat":-20.28508,"lng":-50.395961},{"id":58,"tracking":"BR260331158367J","address":"Rua Santa Catarina, 1074","neighborhood":"Centro","lat":-20.290173,"lng":-50.397875},{"id":59,"tracking":"BR262271733767F","address":"Rua Goiás, 340","neighborhood":"Centro","lat":-20.286739,"lng":-50.403478},{"id":60,"tracking":"BR266155575592D","address":"Rua Arraial do Cabo, 120","neighborhood":"Centro","lat":-20.290002,"lng":-50.413589},{"id":61,"tracking":"BR269481256874M","address":"Rua Brasil, 919","neighborhood":"Centro","lat":-20.284036,"lng":-50.398877},{"id":62,"tracking":"BR262900815051I","address":"Avenida Estrela, 476","neighborhood":"Centro","lat":-20.286674,"lng":-50.400972},{"id":63,"tracking":"BR262912272209B","address":"Avenida Amazonas, 654","neighborhood":"Centro","lat":-20.288401,"lng":-50.401901},{"id":64,"tracking":"BR267002514071C","address":"Rua Arraial do Cabo, 172","neighborhood":"Doutor Gilmar","lat":-20.290131,"lng":-50.413754},{"id":65,"tracking":"BR2609721519131","address":"Rua Goiás, 486","neighborhood":"Centro","lat":-20.286095,"lng":-50.40279},{"id":66,"tracking":"BR268561664663V","address":"Rua Distrito Federal, 323","neighborhood":"Jardim Santos Reis","lat":-20.286374,"lng":-50.404064},{"id":67,"tracking":"BR262495633109S","address":"Rua Santa Catarina, 1382","neighborhood":"Centro","lat":-20.2901,"lng":-50.397701},{"id":68,"tracking":"BR266126323143W","address":"Rua Rio Claro, 104","neighborhood":"Jardim Euclides Maraia","lat":-20.282867,"lng":-50.38982},{"id":69,"tracking":"BR263769210108S","address":"Rua Santos, 837","neighborhood":"Conjunto Habitacional Ângelo","lat":-20.287567,"lng":-50.386795},{"id":70,"tracking":"BR267176148283K","address":"Rua Rio Grande do Sul, 765","neighborhood":"Centro","lat":-20.288088,"lng":-50.404343},{"id":71,"tracking":"BR268924425843S","address":"Avenida Amazonas, 457","neighborhood":"Centro","lat":-20.286914,"lng":-50.4012},{"id":72,"tracking":"BR267578700071T","address":"Rua Rondônia, 479","neighborhood":"Osquer Scapin","lat":-20.284073,"lng":-50.388224},{"id":73,"tracking":"BR2632810741179","address":"Rua Amapá, 269","neighborhood":"Jardim Santos Reis","lat":-20.28653,"lng":-50.406376},{"id":74,"tracking":"BR262061215422I","address":"Rua Poços de Caldas, 76","neighborhood":"Doutor Gilmar","lat":-20.2875,"lng":-50.412399},{"id":75,"tracking":"BR265612147103N","address":"Rua Mato Grosso, 540","neighborhood":"Centro","lat":-20.286674,"lng":-50.400972},{"id":76,"tracking":"BR262211845024I","address":"Rua Goiás, 364","neighborhood":"Centro","lat":-20.286009,"lng":-50.402893},{"id":77,"tracking":"BR2619435948827","address":"Rua São Vicente, 29","neighborhood":"Cohab Doutor Gilmar","lat":-20.28667,"lng":-50.400967},{"id":78,"tracking":"BR2683951134198","address":"Rua Pará, 144","neighborhood":"Jardim Santos Reis","lat":-20.286038,"lng":-50.405174},{"id":79,"tracking":"BR265533306342L","address":"Avenida São Paulo, 1072","neighborhood":"Centro","lat":-20.288452,"lng":-50.397196},{"id":80,"tracking":"BR268832894247I","address":"Travessa Porto Alegre, 29","neighborhood":"Jardim São Paulo","lat":-20.285086,"lng":-50.396121},{"id":81,"tracking":"BR2649313769976","address":"Rua Brasil, 183","neighborhood":"Centro","lat":-20.290576,"lng":-50.402377},{"id":82,"tracking":"BR266046470540R","address":"Rua Angra dos Reis, 240","neighborhood":"Doutor Gilmar Alves Ferreira","lat":-20.289656,"lng":-50.413086},{"id":83,"tracking":"BR261432785943Y","address":"Rua Goiás, 340","neighborhood":"Centro","lat":-20.286739,"lng":-50.403478},{"id":84,"tracking":"BR2661663081649","address":"Rua Pará, 64","neighborhood":"Vila Santa Clara","lat":-20.284553,"lng":-50.404429},{"id":85,"tracking":"BR266985599614H","address":"Rua Lagoa Santa, 36","neighborhood":"Doutor Gilmar Alves Ferreira","lat":-20.286592,"lng":-50.401054},{"id":86,"tracking":"BR264819119051U","address":"Rua Águas de Lindóia, 763","neighborhood":"Residencial Jardim São Pedro","lat":-20.291928,"lng":-50.411224},{"id":87,"tracking":"BR261472587925B","address":"Rua Angra dos Reis, 187","neighborhood":"COHAB DR JUMAR ALVES","lat":-20.289689,"lng":-50.41356},{"id":88,"tracking":"BR2642327421220","address":"Avenida São Paulo, 1072","neighborhood":"Centro","lat":-20.288452,"lng":-50.397196},{"id":89,"tracking":"BR2631669244666","address":"Rua Palmas, 471","neighborhood":"Jardim São Luis","lat":-20.280438,"lng":-50.391746},{"id":90,"tracking":"BR268881434056Y","address":"Rua Paraná, 369","neighborhood":"Jardim Santos Reis","lat":-20.286502,"lng":-50.402746},{"id":91,"tracking":"BR262462289568Z","address":"Rua Pernambuco, 1155","neighborhood":"Centro","lat":-20.289757,"lng":-50.399529},{"id":92,"tracking":"BR261463474921Y","address":"Rua Goiás, 486","neighborhood":"Centro","lat":-20.286095,"lng":-50.40279},{"id":93,"tracking":"BR2657120034192","address":"Rua Santa Catarina, 363","neighborhood":"Jardim Santos Reis","lat":-20.2859,"lng":-50.4063},{"id":94,"tracking":"BR2623881611639","address":"Rua Paraná, 254","neighborhood":"Jardim Santos Reis","lat":-20.28554,"lng":-50.405403},{"id":95,"tracking":"BR266144558556L","address":"Travessa Ribeirão Preto, 14","neighborhood":"Centro","lat":-20.288692,"lng":-50.399975},{"id":96,"tracking":"BR260737165394T","address":"Rua Paraná, 466","neighborhood":"Centro","lat":-20.28741,"lng":-50.402152},{"id":97,"tracking":"BR269821621567A","address":"Rua Palmas, 629","neighborhood":"Jardim São Luis","lat":-20.280438,"lng":-50.391746},{"id":98,"tracking":"BR264569664324U","address":"Rua Pará, 144","neighborhood":"Jardim Santos Reis","lat":-20.286038,"lng":-50.405174},{"id":99,"tracking":"BR264748109785K","address":"Rua São Vicente, 29","neighborhood":"Cohab Doutor Gilmar","lat":-20.28667,"lng":-50.400967},{"id":100,"tracking":"BR267596857451E","address":"Rua Mato Grosso, 459","neighborhood":"Vila Santa Clara","lat":-20.287157,"lng":-50.402412},{"id":101,"tracking":"BR267586945346Z","address":"Av São Paulo, 160","neighborhood":"Vila Santa Clara","lat":-20.284798,"lng":-50.404881},{"id":102,"tracking":"BR265232405825D","address":"Rua Santa Catarina, 545","neighborhood":"Jardim Santos Reis","lat":-20.288134,"lng":-50.401878},{"id":103,"tracking":"BR265232540881J","address":"Avenida Amazonas, 643","neighborhood":"Centro","lat":-20.288719,"lng":-50.402075},{"id":104,"tracking":"BR2655667172227","address":"Rua Águas de São Pedro, 413","neighborhood":"Dr Gilmar Alves Ferreira","lat":-20.289135,"lng":-50.412459},{"id":105,"tracking":"BR2646347415155","address":"Rua Goiás, 340","neighborhood":"Centro","lat":-20.286739,"lng":-50.403478},{"id":106,"tracking":"BR268491269729D","address":"Rua Poços de Caldas, 103","neighborhood":"Conjunto Habitacional Doutor","lat":-20.287859,"lng":-50.412403},{"id":107,"tracking":"BR264952291267O","address":"Rua Piauí, 249","neighborhood":"Jardim São Paulo","lat":-20.282417,"lng":-50.394161},{"id":108,"tracking":"BR261300833118U","address":"Rua Pará, 64","neighborhood":"Vila Santa Clara","lat":-20.284553,"lng":-50.404429},{"id":109,"tracking":"BR264573040337C","address":"Rua Minas Gerais, 411","neighborhood":"Centro","lat":-20.285916,"lng":-50.399648},{"id":110,"tracking":"BR2674758310324","address":"Rua Brasil, 966","neighborhood":"Centro","lat":-20.283606,"lng":-50.398545},{"id":111,"tracking":"BR262699568751Y","address":"Rua Brasil, 919","neighborhood":"Centro","lat":-20.284036,"lng":-50.398877},{"id":112,"tracking":"BR269483029172J","address":"Rua Paraná, 775","neighborhood":"Centro","lat":-20.287344,"lng":-50.400931},{"id":113,"tracking":"BR260433885224C","address":"Rua Ilha Bela, 117","neighborhood":"COHAB DR GILMAR ALVES","lat":-20.288401,"lng":-50.412498},{"id":114,"tracking":"BR2672214699152","address":"Rua Fernando de Noronha, 135","neighborhood":"Osquer Scapin","lat":-20.283773,"lng":-50.389275},{"id":115,"tracking":"BR2662662744692","address":"Rua Rio Claro, 104","neighborhood":"Jardim Euclides Maraia","lat":-20.282867,"lng":-50.38982},{"id":116,"tracking":"BR264451897942W","address":"Rua Pará, 156","neighborhood":"Vila Santa Clara","lat":-20.285276,"lng":-50.404759},{"id":117,"tracking":"BR2640589836187","address":"Rua Pará, 346","neighborhood":"Jardim Santos Reis","lat":-20.2868,"lng":-50.4058},{"id":118,"tracking":"BR2662262949205","address":"Rua Paraná, 466","neighborhood":"Centro","lat":-20.28741,"lng":-50.402152},{"id":119,"tracking":"BR268826768644X","address":"Rua Amapá, 230","neighborhood":"Jardim Santos Reis","lat":-20.2862,"lng":-50.4063},{"id":120,"tracking":"BR2651274281120","address":"Rua Poços de Caldas, 103","neighborhood":"Conjunto Habitacional Doutor","lat":-20.287859,"lng":-50.412403},{"id":121,"tracking":"BR266741281789B","address":"Avenida Amazonas, 643","neighborhood":"Centro","lat":-20.288719,"lng":-50.402075},{"id":122,"tracking":"BR265368756869L","address":"Rua Amapá, 256","neighborhood":"Jardim Santos Reis","lat":-20.284895,"lng":-50.405405},{"id":123,"tracking":"BR2666139683048","address":"Rua Rio Grande do Norte, 691","neighborhood":"Centro","lat":-20.290073,"lng":-50.397415},{"id":124,"tracking":"BR268226879939W","address":"Avenida São Paulo, 975","neighborhood":"Centro","lat":-20.28782,"lng":-50.397759},{"id":125,"tracking":"BR2646509105565","address":"Rua Ilha Bela, 117","neighborhood":"COHAB DR GILMAR ALVES","lat":-20.288401,"lng":-50.412498},{"id":126,"tracking":"BR261087936604H","address":"Rua Paraná, 427","neighborhood":"Centro","lat":-20.307568,"lng":-50.405711},{"id":127,"tracking":"BR264709250663C","address":"Travessa Porto Alegre, 29","neighborhood":"Jardim São Paulo","lat":-20.285135,"lng":-50.396009},{"id":128,"tracking":"BR265920374366A","address":"Rua Pará, 144","neighborhood":"Jardim Santos Reis","lat":-20.286038,"lng":-50.405174},{"id":129,"tracking":"BR266262705571K","address":"Rua Santa Catarina, 944","neighborhood":"Centro","lat":-20.288378,"lng":-50.401532},{"id":130,"tracking":"BR2690065180220","address":"Rua Paraná, 391","neighborhood":"Centro","lat":-20.286588,"lng":-50.402559},{"id":131,"tracking":"BR2601655521186","address":"Rua Pará, 359","neighborhood":"Jardim Santos Reis","lat":-20.285076,"lng":-50.404609},{"id":132,"tracking":"BR266655406871O","address":"Rua Santa Catarina, 1128","neighborhood":"Centro","lat":-20.2889,"lng":-50.3997},{"id":133,"tracking":"BR269329132596S","address":"Avenida Amazonas, 155","neighborhood":"Centro","lat":-20.288517,"lng":-50.402433},{"id":134,"tracking":"BR2639444527004","address":"Rua Bahia, 469","neighborhood":"Centro","lat":-20.287634,"lng":-50.400337},{"id":135,"tracking":"BR263966784523X","address":"Rua Paraná, 458","neighborhood":"Centro","lat":-20.287151,"lng":-50.402149},{"id":136,"tracking":"BR265368622014Y","address":"Rua Poços de Caldas, 103","neighborhood":"Conjunto Habitacional Doutor","lat":-20.287859,"lng":-50.412403},{"id":137,"tracking":"BR2644879425085","address":"Rua Palmas, 629","neighborhood":"Jardim São Luis","lat":-20.280438,"lng":-50.391746},{"id":138,"tracking":"BR261324967921B","address":"Rua Amapá, 230","neighborhood":"Jardim Santos Reis","lat":-20.2862,"lng":-50.4063},{"id":139,"tracking":"BR2647215071209","address":"Avenida Amazonas, 135","neighborhood":"Centro","lat":-20.284405,"lng":-50.399788},{"id":140,"tracking":"BR2682785242022","address":"Rua Pernambuco, 1240","neighborhood":"Centro","lat":-20.2903,"lng":-50.399899},{"id":141,"tracking":"BR265741517841W","address":"Rua Águas de São Pedro, 413","neighborhood":"Dr Gilmar Alves Ferreira","lat":-20.289135,"lng":-50.412459},{"id":142,"tracking":"BR261178511521K","address":"Avenida São Paulo, 230","neighborhood":"Vila Santa Clara","lat":-20.2851,"lng":-50.4044},{"id":143,"tracking":"BR260232662400N","address":"Rua São Carlos, 18","neighborhood":"Jardim Euclides Maraia","lat":-20.2822,"lng":-50.390598},{"id":144,"tracking":"BR267356792431J","address":"Rua Santa Catarina, 1168","neighborhood":"Centro","lat":-20.289101,"lng":-50.3993},{"id":145,"tracking":"BR262946153108Q","address":"Rua Pará, 165","neighborhood":"Vila Santa Clara","lat":-20.285539,"lng":-50.404817},{"id":146,"tracking":"BR2632577359155","address":"Rua Arraial do Cabo, 120","neighborhood":"Centro","lat":-20.290002,"lng":-50.413589},{"id":147,"tracking":"BR268990077664C","address":"Rua Paraná, 166","neighborhood":"Centro","lat":-20.285718,"lng":-50.40502}];
+
+// ══════════════════════════════════════════════════════════
+// STATE
+// ══════════════════════════════════════════════════════════
+let map, myMarker, myCircle, myLat, myLng;
+let rawPackages = [];
+let stops = [];
+let optimizedStops = [];
+let stopMarkers = {};
+let routeLine = null;
+let currentTab = 'rota';
+let isFullscreen = false;
+let isDragging = false, dragStartY, dragStartH;
+let doneMarkers = [];       // rastreia marcadores de paradas concluídas para limpeza correta
+let mapRotationEnabled = true;  // rotação automática do mapa pelo heading GPS
+let currentMapBearing = 0;      // bearing atual do mapa
+
+// Voz GPS
+let voiceEnabled = true;
+let prevLat = null, prevLng = null;
+let lastVoiceStopKey = null;
+let lastAnnouncedThreshold = null;
+let voiceCooldown = false;
+let lastAnnouncedDir = null;   // última direção anunciada (detecta virada)
+let lastHeadingForTurn = null; // heading na última vez que anunciamos curva
+
+// ══════════════════════════════════════════════════════════
+// GROUPING
+// ══════════════════════════════════════════════════════════
+function addrKey(pkg) {
+  return pkg.address.toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .replace(/\s+/g,' ').trim();
+}
+
+function groupIntoStops(pkgs) {
+  const m = new Map();
+  pkgs.forEach(pkg => {
+    const key = addrKey(pkg);
+    if (!m.has(key)) {
+      m.set(key, {
+        key, address: pkg.address,
+        neighborhood: pkg.neighborhood,
+        lat: pkg.lat, lng: pkg.lng,
+        packages: [], allDone: false,
+        stopNum: 0  // será atribuído em optimizeRoute
+      });
+    }
+    m.get(key).packages.push({ ...pkg, pkgDone: false });
+  });
+  return Array.from(m.values());
+}
+
+// ══════════════════════════════════════════════════════════
+// DISTANCE / BEARING
+// ══════════════════════════════════════════════════════════
+function haversine(a, b) {
+  const R = 6371000, rad = Math.PI/180;
+  const dLat = (b.lat - a.lat) * rad;
+  const dLng = (b.lng - a.lng) * rad;
+  const x = Math.sin(dLat/2)**2 + Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(dLng/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1-x));
+}
+
+function getBearing(from, to) {
+  const rad = Math.PI / 180;
+  const lat1 = from.lat * rad, lat2 = to.lat * rad;
+  const dLng = (to.lng - from.lng) * rad;
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+
+function getDirectionText(heading, bearingToTarget) {
+  if (heading === null) return 'em frente';
+  const diff = (bearingToTarget - heading + 360) % 360;
+  if (diff < 25 || diff > 335)  return 'em frente';
+  if (diff < 155)               return 'vire à direita';
+  if (diff < 205)               return 'retorne';
+  return 'vire à esquerda';
+}
+
+function getDirectionIcon(heading, bearingToTarget) {
+  if (heading === null) return '⬆️';
+  const diff = (bearingToTarget - heading + 360) % 360;
+  if (diff < 20 || diff > 340) return '⬆️';
+  if (diff < 70)               return '↗️';
+  if (diff < 130)              return '➡️';
+  if (diff < 180)              return '↘️';
+  if (diff < 230)              return '↙️';
+  if (diff < 290)              return '⬅️';
+  return '↖️';
+}
+
+function fmtDist(m) {
+  if (!m) return '';
+  return m > 1000 ? `${(m/1000).toFixed(1)}km` : `${Math.round(m)}m`;
+}
+
+// ══════════════════════════════════════════════════════════
+// TSP
+// ══════════════════════════════════════════════════════════
+function nearestNeighbor(startLat, startLng, stopsArr) {
+  const unvisited = stopsArr.filter(s => !s.allDone).map(s => ({...s}));
+  const route = [];
+  let cur = { lat: startLat, lng: startLng };
+  while (unvisited.length > 0) {
+    let bestIdx = 0, bestD = Infinity;
+    for (let i = 0; i < unvisited.length; i++) {
+      const d = haversine(cur, unvisited[i]);
+      if (d < bestD) { bestD = d; bestIdx = i; }
+    }
+    route.push({ ...unvisited[bestIdx], distFromPrev: bestD });
+    cur = unvisited[bestIdx];
+    unvisited.splice(bestIdx, 1);
+  }
+  return route;
+}
+
+function twoOpt(route) {
+  if (route.length < 4) return route;
+  let improved = true;
+  let r = [...route];
+  while (improved) {
+    improved = false;
+    for (let i = 0; i < r.length - 1; i++) {
+      for (let j = i + 2; j < r.length; j++) {
+        const a = r[i], b = r[i+1], c = r[j], d = j+1 < r.length ? r[j+1] : null;
+        const before = haversine(a, b) + (d ? haversine(c, d) : 0);
+        const after  = haversine(a, c) + (d ? haversine(b, d) : 0);
+        if (after < before - 1) {
+          r = [...r.slice(0, i+1), ...r.slice(i+1, j+1).reverse(), ...r.slice(j+1)];
+          improved = true;
+        }
+      }
+    }
+  }
+  let origin = { lat: myLat || r[0].lat, lng: myLng || r[0].lng };
+  r.forEach((s, idx) => {
+    s.distFromPrev = haversine(idx === 0 ? origin : r[idx-1], s);
+  });
+  return r;
+}
+
+function optimizeRoute() {
+  const sLat = myLat || rawPackages[0]?.lat || -20.287;
+  const sLng = myLng || rawPackages[0]?.lng || -50.401;
+  const pending = stops.filter(s => !s.allDone);
+  let route = nearestNeighbor(sLat, sLng, pending);
+  route = twoOpt(route);
+  const done = stops.filter(s => s.allDone);
+  optimizedStops = [...done, ...route];
+
+  // Sempre renumera as paradas PENDENTES do menor para o maior
+  route.forEach((s, idx) => { s.stopNum = idx + 1; });
+
+  drawMap(); updateHeader(); renderPanel();
+}
+
+// ══════════════════════════════════════════════════════════
+// MAP
+// ══════════════════════════════════════════════════════════
+function initMap() {
+  map = L.map('map', {
+    zoomControl: false,
+    attributionControl: false,
+  });
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+  map.setView([-20.287, -50.401], 14);
+  // Garante que o pane de marcadores nunca corte o cone direcional
+  const markerPane = map.getPane('markerPane');
+  if (markerPane) markerPane.style.overflow = 'visible';
+  const shadowPane = map.getPane('shadowPane');
+  if (shadowPane) shadowPane.style.overflow = 'visible';
+
+  startGPS();
+
+  // ── ROTAÇÃO MANUAL POR DOIS DEDOS ──────────────────────────────────
+  // Gira apenas os panes internos do Leaflet (tiles + markers), deixando
+  // o #map-wrap estático — sem bordas pretas, FABs nunca giram.
+  let _rotStart = null, _bearingStart = 0, _isRotating = false;
+  const _mapWrap = document.getElementById('map-wrap');
+
+  function _angle(t1, t2) {
+    return Math.atan2(t2.clientY - t1.clientY, t2.clientX - t1.clientX) * 180 / Math.PI;
+  }
+
+  function _applyBearing(bearing) {
+    // Gira todos os panes do Leaflet em torno do centro do mapa
+    const sz = map.getSize();
+    const cx = sz.x / 2, cy = sz.y / 2;
+    const origin = `${cx}px ${cy}px`;
+    ['tilePane','overlayPane','markerPane','tooltipPane','popupPane','shadowPane'].forEach(p => {
+      const pane = map.getPane(p);
+      if (pane) {
+        pane.style.transformOrigin = origin;
+        pane.style.transform = `rotate(${bearing}deg)`;
+      }
+    });
+  }
+
+  _mapWrap.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) {
+      _rotStart = _angle(e.touches[0], e.touches[1]);
+      _bearingStart = currentMapBearing;
+      _isRotating = false;
+    } else {
+      _rotStart = null;
+      _isRotating = false;
+    }
+  }, { passive: true });
+
+  _mapWrap.addEventListener('touchmove', e => {
+    if (e.touches.length !== 2 || _rotStart === null) return;
+    let delta = _angle(e.touches[0], e.touches[1]) - _rotStart;
+    if (delta > 180) delta -= 360;
+    if (delta < -180) delta += 360;
+    if (!_isRotating && Math.abs(delta) < 8) return;
+    _isRotating = true;
+    currentMapBearing = ((_bearingStart - delta) + 360) % 360;
+    _applyBearing(-currentMapBearing);
+  }, { passive: true });
+
+  _mapWrap.addEventListener('touchend', e => {
+    if (e.touches.length < 2) {
+      _rotStart = null;
+      _isRotating = false;
+    }
+  }, { passive: true });
+} // fim initMap
+
+function startGPS() {
+  if (!navigator.geolocation) return;
+  navigator.geolocation.watchPosition(
+    p => onGPS(p.coords.latitude, p.coords.longitude, p.coords.accuracy),
+    () => { document.getElementById('status-bar').textContent = '⚠️ GPS indisponível'; },
+    { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+  );
+}
+
+// Bússola automática removida — rotação do mapa é manual pelo usuário
+function initCompass() { /* desabilitado */ }
+
+function onCompass(e) { /* desabilitado */ }
+
+let _lastCompassHeading = null;
+
+function toggleMapRotation() {
+  mapRotationEnabled = !mapRotationEnabled;
+  const btn = document.getElementById('fab-compass');
+  if (!mapRotationEnabled) {
+    currentMapBearing = 0;
+    // Reseta rotação de todos os panes para Norte
+    ['tilePane','overlayPane','markerPane','tooltipPane','popupPane','shadowPane'].forEach(p => {
+      const pane = map.getPane(p);
+      if (pane) pane.style.transform = '';
+    });
+    btn.classList.remove('on');
+  } else {
+    btn.classList.add('on');
+  }
+}
+
+function onGPS(lat, lng, acc) {
+  // Calcula heading a partir do ponto anterior
+  let heading = null;
+  if (prevLat !== null && prevLng !== null) {
+    const d = haversine({lat: prevLat, lng: prevLng}, {lat, lng});
+    if (d > 5) {  // só atualiza heading se moveu mais de 5m
+      heading = getBearing({lat: prevLat, lng: prevLng}, {lat, lng});
+      prevLat = lat; prevLng = lng;
+    }
+  } else {
+    prevLat = lat; prevLng = lng;
+  }
+
+  myLat = lat; myLng = lng;
+  const ll = [lat, lng];
+  document.getElementById('status-bar').textContent = `📍 GPS ativo · ~${Math.round(acc||5)}m`;
+
+  if (!myMarker) {
+    myCircle = L.circle(ll, { radius: acc||15, color:'#1f6feb', fillColor:'#1f6feb', fillOpacity:0.12, weight:1 }).addTo(map);
+    const dot = L.divIcon({ html:'<div class="my-dot"><div class="my-cone" id="user-heading-cone"></div></div>', className:'', iconAnchor:[10,10], iconSize:[20,20] });
+    myMarker = L.marker(ll, { icon: dot, zIndexOffset: 1000 }).addTo(map);
+    if (rawPackages.length === 0) map.setView(ll, 15);
+    else optimizeRoute();
+  } else {
+    myMarker.setLatLng(ll);
+    myCircle.setLatLng(ll).setRadius(acc||15);
+    const pending = optimizedStops.filter(s => !s.allDone);
+    if (pending.length > 0) {
+      const done = optimizedStops.filter(s => s.allDone);
+      let route = nearestNeighbor(lat, lng, pending);
+      route = twoOpt(route);
+      // Mantém stopNums intactos durante re-otimização
+      optimizedStops = [...done, ...route];
+      drawMap();
+    }
+  }
+
+  // Rotaciona o cone direcional conforme heading (aponta para onde está indo)
+  const cone = document.getElementById('user-heading-cone');
+  if (cone && heading !== null) cone.style.transform = `translateX(-50%) rotate(${heading}deg)`;
+
+  // GPS por voz
+  const effectiveHeading = heading;
+  if (voiceEnabled) processVoiceNav(lat, lng, effectiveHeading);
+
+  updateHeader(); renderPanel();
+}
+
+// ══════════════════════════════════════════════════════════
+// GPS VOZ
+// ══════════════════════════════════════════════════════════
+function toggleVoice() {
+  voiceEnabled = !voiceEnabled;
+  const fab = document.getElementById('fab-voice');
+  const svg = document.getElementById('svg-voice');
+  const banner = document.getElementById('nav-banner');
+  if (voiceEnabled) {
+    fab.classList.add('on');
+    if (svg) {
+      svg.innerHTML = `
+        <path d="M11 5L6 9H2v6h4l5 4V5z" fill="rgba(93,223,138,0.25)" stroke="#5ddf8a" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07" stroke="#5ddf8a" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14" stroke="#5ddf8a" stroke-width="1.8" stroke-linecap="round" opacity="0.6"/>`;
+    }
+    banner.classList.add('active');
+    lastVoiceStopKey = null;
+    lastAnnouncedThreshold = null;
+    const next = optimizedStops.find(s => !s.allDone);
+    if (next) {
+      const dist = myLat ? haversine({lat: myLat, lng: myLng}, next) : 0;
+      speak(`Navegação ativada. Indo para parada ${next.stopNum}: ${next.address}. Distância: ${fmtDist(dist)}.`);
+    } else {
+      speak('Navegação ativada. Todas as paradas foram concluídas!');
+    }
+  } else {
+    fab.classList.remove('on');
+    if (svg) {
+      svg.innerHTML = `
+        <path d="M11 5L6 9H2v6h4l5 4V5z" fill="rgba(120,120,120,0.15)" stroke="#666" stroke-width="1.8" stroke-linejoin="round"/>
+        <line x1="23" y1="9" x2="17" y2="15" stroke="#888" stroke-width="2" stroke-linecap="round"/>
+        <line x1="17" y1="9" x2="23" y2="15" stroke="#888" stroke-width="2" stroke-linecap="round"/>`;
+    }
+    banner.classList.remove('active');
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+  }
+}
+
+function speak(text) {
+  if (!window.speechSynthesis) return;
+  window.speechSynthesis.cancel();
+  const utt = new SpeechSynthesisUtterance(text);
+  utt.lang = 'pt-BR';
+  utt.rate = 1.05;
+  utt.pitch = 1;
+  utt.volume = 1;
+  window.speechSynthesis.speak(utt);
+}
+
+function processVoiceNav(lat, lng, heading) {
+  const next = optimizedStops.find(s => !s.allDone);
+  if (!next) {
+    updateNavBanner(null, null, null, null);
+    return;
+  }
+
+  const dist = haversine({lat, lng}, next);
+  const bearingToNext = getBearing({lat, lng}, next);
+  const dirText = getDirectionText(heading, bearingToNext);
+  const dirIcon = getDirectionIcon(heading, bearingToNext);
+
+  // Atualiza banner visual sempre
+  updateNavBanner(dirIcon, dirText, dist, next);
+
+  // ── DETECÇÃO DE ROTA ERRADA ──────────────────────────────────────
+  if (window._lastDistToNext !== undefined && dist > window._lastDistToNext + 40 && dist > 100) {
+    if (!window._wrongTurnAnnounced) {
+      window._wrongTurnAnnounced = true;
+      playWrongTurnBeep();
+      speak('Recalculando rota.');
+      setTimeout(() => { window._wrongTurnAnnounced = false; }, 12000);
+    }
+  } else {
+    window._wrongTurnAnnounced = false;
+  }
+  window._lastDistToNext = dist;
+
+  // ── NOVA PARADA: anuncia imediatamente com distância ──────────────
+  if (lastVoiceStopKey !== next.key) {
+    lastVoiceStopKey = next.key;
+    lastAnnouncedThreshold = null;
+    lastAnnouncedDir = null;
+    lastHeadingForTurn = null;
+    voiceCooldown = false;
+    window._lastDistToNext = dist;
+
+    let msg;
+    if (dist > 1000) {
+      msg = `Parada ${next.stopNum}: ${next.address}. Siga por ${fmtDist(dist)}.`;
+    } else if (dist > 200) {
+      msg = `Parada ${next.stopNum}: ${next.address}. Em ${fmtDist(dist)}, ${dirText}.`;
+    } else {
+      msg = `Parada ${next.stopNum}: ${next.address}. ${dirText}.`;
+    }
+    speak(msg);
+    voiceCooldown = true;
+    setTimeout(() => { voiceCooldown = false; }, 6000);
+    return;
+  }
+
+  if (voiceCooldown) return;
+
+  // ── THRESHOLDS ESTILO GOOGLE MAPS ────────────────────────────────
+  // Distâncias: longe → aviso antecipado; perto → aviso de execução; chegando → confirma
+  // Para cada threshold, fala a direção COM a distância (estilo "em 300 metros, vire à direita")
+  const thresholds = [
+    { dist: 1000, label: '1000', prep: true  },
+    { dist: 500,  label: '500',  prep: true  },
+    { dist: 200,  label: '200',  prep: true  },
+    { dist: 100,  label: '100',  prep: true  },
+    { dist: 50,   label: '50',   prep: false },
+    { dist: 20,   label: '20',   prep: false },
+    { dist: 10,   label: 'chegou' }
+  ];
+
+  for (const t of thresholds) {
+    if (dist <= t.dist && lastAnnouncedThreshold !== t.label) {
+      lastAnnouncedThreshold = t.label;
+      voiceCooldown = true;
+      setTimeout(() => { voiceCooldown = false; }, 6000);
+
+      if (t.label === 'chegou') {
+        speak(`Você chegou! Parada ${next.stopNum}: ${next.address}.`);
+      } else if (t.prep) {
+        // Aviso antecipado: "Em 300 metros, vire à direita"
+        const distStr = t.dist >= 1000 ? `${t.dist/1000} quilômetro` : `${t.dist} metros`;
+        if (dirText === 'em frente') {
+          speak(`Siga em frente por ${distStr}. Destino: ${next.address}.`);
+        } else {
+          speak(`Em ${distStr}, ${dirText}.`);
+        }
+      } else {
+        // Aviso de execução: "Agora, vire à direita" ou "Chegando em 50 metros"
+        if (dirText === 'em frente') {
+          speak(`Destino em ${fmtDist(dist)}, ${next.address}.`);
+        } else {
+          speak(`Agora, ${dirText}. Parada ${next.stopNum}.`);
+        }
+      }
+      return;
+    }
+  }
+
+  // ── LEMBRETE PERIÓDICO A CADA 90 SEGUNDOS ────────────────────────
+  // Se o usuário está andando mas nenhum threshold disparou, lembra a direção
+  const now = Date.now();
+  if (!window._lastReminderTs) window._lastReminderTs = 0;
+  if (now - window._lastReminderTs > 90000 && dist > 80) {
+    window._lastReminderTs = now;
+    if (dirText === 'em frente') {
+      speak(`Continue em frente por ${fmtDist(dist)}.`);
+    } else {
+      speak(`Em ${fmtDist(dist)}, ${dirText}.`);
+    }
+  }
+}
+
+// ── BEEP de rota errada ──────────────────────────────────────────────
+function playWrongTurnBeep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 150, 300].forEach(delay => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.frequency.value = 880;
+      osc.type = 'sine';
+      gain.gain.setValueAtTime(0.4, ctx.currentTime + delay/1000);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay/1000 + 0.2);
+      osc.start(ctx.currentTime + delay/1000);
+      osc.stop(ctx.currentTime + delay/1000 + 0.2);
+    });
+  } catch(e) {}
+}
+
+function updateNavBanner(icon, dir, dist, stop) {
+  const banner = document.getElementById('nav-banner');
+  if (!voiceEnabled || !stop) {
+    banner.classList.remove('active');
+    return;
+  }
+  banner.classList.add('active');
+  document.getElementById('nav-banner-icon').textContent = icon || '⬆️';
+  document.getElementById('nav-banner-dir').textContent = dir || '';
+  document.getElementById('nav-banner-dist').textContent =
+    stop ? `Parada ${stop.stopNum} · ${fmtDist(dist)} · ${stop.address}` : '';
+}
+
+// ══════════════════════════════════════════════════════════
+// DRAW MAP
+// ══════════════════════════════════════════════════════════
+function drawMap() {
+  // Remove TODOS os marcadores anteriores (pendentes E concluídos)
+  Object.values(stopMarkers).forEach(m => map.removeLayer(m));
+  stopMarkers = {};
+  doneMarkers.forEach(m => map.removeLayer(m));  // ← fix: limpa concluídos
+  doneMarkers = [];
+  if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+
+  const pending = optimizedStops.filter(s => !s.allDone);
+  const coords = [];
+  if (myLat) coords.push([myLat, myLng]);
+
+  pending.forEach((stop, idx) => {
+    const isNext = idx === 0;
+    const count = stop.packages.length;
+    const num = stop.stopNum || (idx + 1);  // usa stopNum fixo
+    const color = isNext ? '#ee4d2d' : (idx < 5 ? '#d29922' : '#1f6feb');
+    const size = isNext ? 32 : 26;
+    const countLabel = count > 1
+      ? `<span style="position:absolute;top:-4px;right:-5px;background:#fff;color:#ee4d2d;border-radius:50%;width:14px;height:14px;display:flex;align-items:center;justify-content:center;font-size:8px;font-weight:900;border:1px solid ${color}">${count}</span>` : '';
+    const icon = L.divIcon({
+      html: `<div style="position:relative;width:${size}px;height:${size}px">
+        <div style="background:${color};color:#fff;border-radius:50%;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;font-size:${isNext?13:11}px;font-weight:800;border:2px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,0.45)">${num}</div>
+        ${countLabel}
+      </div>`,
+      className:'', iconAnchor:[size/2, size/2]
+    });
+    const m = L.marker([stop.lat, stop.lng], { icon }).addTo(map);
+    const popupHtml = buildPopupHtml(stop);
+    m.bindPopup(popupHtml, { maxWidth: 240, className: 'custom-leaflet-popup' });
+    m.on('popupopen', () => { window._activePopupStop = stop; });
+    stopMarkers[stop.key] = m;
+    coords.push([stop.lat, stop.lng]);
+  });
+
+  // Paradas concluídas – armazena em doneMarkers para poder remover no próximo redraw
+  optimizedStops.filter(s => s.allDone).forEach(stop => {
+    const num = stop.stopNum || '✓';
+    const icon = L.divIcon({
+      html:`<div style="background:#2ea043;color:#fff;border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:800;border:2px solid #fff;opacity:0.7">${num}</div>`,
+      className:'', iconAnchor:[11,11]
+    });
+    const dm = L.marker([stop.lat, stop.lng], { icon }).addTo(map);
+    doneMarkers.push(dm);  // ← armazena para remoção posterior
+  });
+
+  if (coords.length > 1) {
+    routeLine = L.polyline(coords, { color:'#ee4d2d', weight:3.5, dashArray:'10,6', opacity:0.75 }).addTo(map);
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+// POPUP – usa Leaflet nativo bindPopup (card branco igual ao original)
+// ══════════════════════════════════════════════════════════
+function buildPopupHtml(stop) {
+  const num = stop.stopNum || '?';
+  const allDone = stop.packages.every(p => p.pkgDone);
+  const pkgsHtml = stop.packages.map(pkg => `
+    <div class="lp-pkg ${pkg.pkgDone?'lp-pkg-done':''}">
+      <span>${pkg.pkgDone?'✓':'📦'}</span>
+      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${pkg.tracking}</span>
+      ${!pkg.pkgDone ? `<button onclick="markPkgDone('${stop.key}','${pkg.id}')">✓</button>` : ''}
+    </div>`).join('');
+  return `
+    <div class="lp-title">Parada ${num}: ${stop.address}</div>
+    <div class="lp-sub">${stop.neighborhood}</div>
+    <div class="lp-btns">
+      <button class="lp-btn-nav" onclick="navigate('${stop.lat}','${stop.lng}')">🗺 Navegar</button>
+      ${!allDone ? `<button class="lp-btn-ok" onclick="markStopDoneFromPopup('${stop.key}')">✓ Entregar</button>` : ''}
+    </div>
+    <div class="lp-pkgs-title">📦 ${stop.packages.length} pacote(s):</div>
+    ${pkgsHtml}
+  `;
+}
+
+function openMapPopup(stop) {
+  if (!stop) return;
+  const m = stopMarkers[stop.key];
+  if (m) {
+    m.setPopupContent(buildPopupHtml(stop));
+    m.openPopup();
+    map.setView([stop.lat, stop.lng], map.getZoom() < 16 ? 16 : map.getZoom());
+  }
+}
+
+function closeMapPopup() {
+  if (map) map.closePopup();
+}
+
+function markStopDoneFromPopup(key) {
+  map.closePopup();
+  markStopDone(key);
+}
+
+// ══════════════════════════════════════════════════════════
+// DELIVERY ACTIONS
+// ══════════════════════════════════════════════════════════
+function markStopDone(key) {
+  const stop = stops.find(s => s.key === key);
+  if (!stop) return;
+  stop.packages.forEach(p => p.pkgDone = true);
+  stop.allDone = true;
+  const os = optimizedStops.find(s => s.key === key);
+  if (os) { os.packages.forEach(p => p.pkgDone = true); os.allDone = true; }
+
+  // Re-otimiza pendentes sem mudar stopNums
+  const pending = optimizedStops.filter(s => !s.allDone);
+  if (pending.length > 0 && myLat) {
+    const done = optimizedStops.filter(s => s.allDone);
+    let route = nearestNeighbor(myLat, myLng, pending);
+    route = twoOpt(route);
+    optimizedStops = [...done, ...route];
+  }
+
+  // Anuncia próxima parada se voz ativa
+  if (voiceEnabled) {
+    const next = optimizedStops.find(s => !s.allDone);
+    lastVoiceStopKey = null;
+    lastAnnouncedThreshold = null;
+    if (next) {
+      const dist = myLat ? haversine({lat: myLat, lng: myLng}, next) : 0;
+      setTimeout(() => {
+        speak(`Parada ${stop.stopNum} concluída! Próxima: parada ${next.stopNum}, ${next.address}, a ${fmtDist(dist)}.`);
+      }, 800);
+    } else {
+      setTimeout(() => speak('Parabéns! Todas as entregas foram concluídas!'), 800);
+    }
+  }
+
+  drawMap(); updateHeader(); renderPanel();
+}
+
+function markPkgDone(stopKey, pkgId) {
+  const stop = stops.find(s => s.key === stopKey);
+  if (!stop) return;
+  const pkg = stop.packages.find(p => String(p.id) === String(pkgId));
+  if (pkg) pkg.pkgDone = true;
+  stop.allDone = stop.packages.every(p => p.pkgDone);
+  const os = optimizedStops.find(s => s.key === stopKey);
+  if (os) {
+    const op = os.packages.find(p => String(p.id) === String(pkgId));
+    if (op) op.pkgDone = true;
+    os.allDone = os.packages.every(p => p.pkgDone);
+  }
+  if (stop.allDone) {
+    closeMapPopup();
+    markStopDone(stopKey);
+  } else {
+    drawMap(); updateHeader(); renderPanel();
+    // Reabre popup DEPOIS do drawMap (markers foram recriados)
+    setTimeout(() => openMapPopup(stop), 50);
+  }
+}
+
+function navigate(lat, lng) {
+  window.open(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=bicycling`,'_blank');
+}
+
+// ══════════════════════════════════════════════════════════
+// UI PANEL
+// ══════════════════════════════════════════════════════════
+function updateHeader() {
+  const totalPkgs = stops.reduce((a,s) => a + s.packages.length, 0);
+  const donePkgs  = stops.reduce((a,s) => a + s.packages.filter(p=>p.pkgDone).length, 0);
+  const doneStops = stops.filter(s=>s.allDone).length;
+  const totalStops = stops.length;
+  document.getElementById('header-stats').innerHTML =
+    `<strong>✅ ${doneStops}/${totalStops}</strong> paradas<br><strong>📦 ${donePkgs}/${totalPkgs}</strong> pacotes`;
+  document.getElementById('prog-fill').style.width =
+    totalStops > 0 ? `${doneStops/totalStops*100}%` : '0%';
+}
+
+function setTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.tab').forEach((b,i) => {
+    b.classList.toggle('active', ['rota','todos','info'][i] === tab);
+  });
+  renderPanel();
+}
+
+function renderPanel() {
+  const el = document.getElementById('panel-scroll');
+  if (currentTab === 'rota') renderRota(el);
+  else if (currentTab === 'todos') renderTodos(el);
+  else renderInfo(el);
+}
+
+function renderRota(el) {
+  const pending = optimizedStops.filter(s => !s.allDone);
+  if (pending.length === 0) {
+    el.innerHTML = '<div style="text-align:center;padding:24px;font-size:28px">🎉</div><div style="text-align:center;color:var(--green);font-weight:700">Todas as entregas concluídas!</div>';
+    return;
+  }
+  el.innerHTML = pending.map((stop, idx) => {
+    const isNext = idx === 0;
+    const count = stop.packages.length;
+    const num = stop.stopNum || (idx + 1);
+    return `<div class="stop-card ${isNext?'is-next':''}" onclick="openMapPopup(optimizedStops.filter(s=>!s.allDone)[${idx}])">
+      <div class="stop-num">${num}</div>
+      <div class="stop-body">
+        <div class="stop-addr">${stop.address}${count>1?`<span class="pkg-count-badge">${count}</span>`:''}</div>
+        <div class="stop-meta">${stop.neighborhood}</div>
+      </div>
+      <div class="stop-right">
+        ${isNext ? '<span class="next-badge">PRÓXIMO</span>' : ''}
+        <span class="stop-dist">${fmtDist(stop.distFromPrev)}</span>
+        <div class="stop-actions">
+          <button class="btn-s btn-nav" onclick="event.stopPropagation();navigate('${stop.lat}','${stop.lng}')">🗺</button>
+          <button class="btn-s btn-ok" onclick="event.stopPropagation();markStopDone('${stop.key}')">✓</button>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderTodos(el) {
+  el.innerHTML = optimizedStops.map((stop) => {
+    const done = stop.allDone;
+    const count = stop.packages.length;
+    const num = stop.stopNum || '?';
+    return `<div class="stop-card ${done?'is-done':''}" onclick="openMapPopup(optimizedStops.find(s=>s.key==='${stop.key}'))">
+      <div class="stop-num ${done?'done':''}">${done ? '✓' : num}</div>
+      <div class="stop-body">
+        <div class="stop-addr">${stop.address}${count>1?`<span class="pkg-count-badge">${count}</span>`:''}</div>
+        <div class="stop-meta">${stop.neighborhood}</div>
+      </div>
+      <div class="stop-right">
+        ${!done ? `<div class="stop-actions">
+          <button class="btn-s btn-nav" onclick="event.stopPropagation();navigate('${stop.lat}','${stop.lng}')">🗺</button>
+          <button class="btn-s btn-ok" onclick="event.stopPropagation();markStopDone('${stop.key}')">✓</button>
+        </div>` : '<span style="color:var(--green);font-size:10px">Entregue ✓</span>'}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderInfo(el) {
+  const totalPkgs  = stops.reduce((a,s) => a + s.packages.length, 0);
+  const donePkgs   = stops.reduce((a,s) => a + s.packages.filter(p=>p.pkgDone).length, 0);
+  const doneStops  = stops.filter(s=>s.allDone).length;
+  let totalDist = 0;
+  optimizedStops.filter(s=>!s.allDone).forEach(s => { totalDist += s.distFromPrev||0; });
+  const bairros = [...new Set(stops.map(s=>s.neighborhood))].length;
+  el.innerHTML = `<div class="stat-grid">
+    <div class="stat-box"><div class="stat-val" style="color:var(--shopee)">${stops.length}</div><div class="stat-lbl">Paradas</div></div>
+    <div class="stat-box"><div class="stat-val" style="color:var(--blue)">${totalPkgs}</div><div class="stat-lbl">Pacotes total</div></div>
+    <div class="stat-box"><div class="stat-val" style="color:var(--green)">${doneStops}</div><div class="stat-lbl">Paradas feitas</div></div>
+    <div class="stat-box"><div class="stat-val" style="color:var(--yellow)">${(totalDist/1000).toFixed(1)}km</div><div class="stat-lbl">Rota restante</div></div>
+    <div class="stat-box" style="grid-column:span 2"><div class="stat-val" style="color:var(--muted)">${bairros}</div><div class="stat-lbl">Bairros</div></div>
+  </div>
+  <div style="padding:4px">
+    <button onclick="optimizeRoute()" style="width:100%;background:var(--shopee);color:#fff;border:none;border-radius:10px;padding:10px;font-size:13px;font-weight:700;cursor:pointer;margin-top:4px">🔄 Re-otimizar Rota</button>
+  </div>`;
+}
+
+// ══════════════════════════════════════════════════════════
+// FABs POSITION — mantém botões sempre acima do painel
+// ══════════════════════════════════════════════════════════
+function updateFabsBottom() {
+  const panelH = document.getElementById('panel-container').offsetHeight;
+  document.getElementById('fabs').style.bottom = (panelH + 14) + 'px';
+}
+// Observer para acompanhar redimensionamento do painel
+const _fabsObserver = new ResizeObserver(updateFabsBottom);
+_fabsObserver.observe(document.getElementById('panel-container'));
+
+// ══════════════════════════════════════════════════════════
+// PANEL DRAG / RESIZE
+// ══════════════════════════════════════════════════════════
+const handle = document.getElementById('panel-drag-handle');
+const panel  = document.getElementById('panel-container');
+
+handle.addEventListener('touchstart', e => {
+  isDragging = true; dragStartY = e.touches[0].clientY; dragStartH = panel.offsetHeight;
+}, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!isDragging) return;
+  const newH = Math.max(44, Math.min(window.innerHeight*0.88, dragStartH + (dragStartY - e.touches[0].clientY)));
+  panel.style.height = newH + 'px'; panel.style.transition = 'none';
+}, { passive: true });
+document.addEventListener('touchend', () => {
+  if (!isDragging) return; isDragging = false; panel.style.transition = '';
+  const h = panel.offsetHeight;
+  const min = 44, mid = window.innerHeight*0.42, max = window.innerHeight*0.82;
+  const snap = [min,mid,max].reduce((a,b) => Math.abs(b-h) < Math.abs(a-h) ? b : a);
+  panel.style.height = snap + 'px'; updateSnapBtns(snap);
+});
+handle.addEventListener('mousedown', e => { isDragging = true; dragStartY = e.clientY; dragStartH = panel.offsetHeight; });
+document.addEventListener('mousemove', e => {
+  if (!isDragging) return;
+  panel.style.height = Math.max(44, Math.min(window.innerHeight*0.88, dragStartH + (dragStartY - e.clientY))) + 'px';
+  panel.style.transition = 'none';
+});
+document.addEventListener('mouseup', () => { if (isDragging) { isDragging = false; panel.style.transition = ''; } });
+
+function snapPanel(mode) {
+  const vals = { min:44, mid:window.innerHeight*0.42, max:window.innerHeight*0.82 };
+  panel.style.height = vals[mode] + 'px'; updateSnapBtns(vals[mode]);
+  setTimeout(updateFabsBottom, 300);
+}
+function updateSnapBtns(h) {
+  ['snap-min','snap-mid','snap-max'].forEach(id => document.getElementById(id).classList.remove('active'));
+  const min=44, mid=window.innerHeight*0.42, max=window.innerHeight*0.82;
+  if (Math.abs(h-min)<10) document.getElementById('snap-min').classList.add('active');
+  else if (Math.abs(h-max)<10) document.getElementById('snap-max').classList.add('active');
+  else document.getElementById('snap-mid').classList.add('active');
+}
+
+// ══════════════════════════════════════════════════════════
+// FAB ACTIONS
+// ══════════════════════════════════════════════════════════
+function toggleFullscreen() {
+  isFullscreen = !isFullscreen;
+  const fbtn = document.getElementById('fab-fullscreen');
+  if (isFullscreen) {
+    panel.style.height = '44px';
+    fbtn.style.background = 'linear-gradient(145deg, #cc3a10, #ee4d2d)';
+    fbtn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/>
+      <line x1="10" y1="14" x2="3" y2="21"/><line x1="21" y1="3" x2="14" y2="10"/>
+    </svg>`;
+  } else {
+    panel.style.height = (window.innerHeight * 0.42) + 'px';
+    fbtn.style.background = '';
+    fbtn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#8b9ab0" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/>
+      <line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>
+    </svg>`;
+  }
+  updateFabsBottom();
+  setTimeout(() => map.invalidateSize(), 300);
+}
+
+function centerMe() {
+  if (myLat) map.setView([myLat, myLng], 16);
+  else alert('GPS ainda não localizado. Aguarde...');
+}
+
+function goNext() {
+  const next = optimizedStops.find(s => !s.allDone);
+  if (!next) { alert('🎉 Todas as paradas concluídas!'); return; }
+  map.setView([next.lat, next.lng], 17);
+  openMapPopup(next);
+}
+
+// ══════════════════════════════════════════════════════════
+// APP START
+// ══════════════════════════════════════════════════════════
+function startApp(pkgs) {
+  document.getElementById('upload-screen').style.display = 'none';
+  document.getElementById('loading').style.display = 'flex';
+  rawPackages = pkgs;
+  stops = groupIntoStops(pkgs);
+  document.getElementById('at-id').textContent = `${stops.length} paradas · ${pkgs.length} pacotes`;
+  setTimeout(() => {
+    document.getElementById('loading').style.display = 'none';
+    initMap();
+    document.getElementById('fab-compass').classList.add('on');
+    // Fallback: se GPS demorar mais de 12s, roda com posição aproximada
+    setTimeout(() => {
+      if (optimizedStops.length === 0 && stops.length > 0) {
+        if (!myLat) { myLat = rawPackages[0]?.lat || -20.287; myLng = rawPackages[0]?.lng || -50.401; }
+        optimizeRoute();
+      }
+    }, 12000);
+  }, 600);
+}
+
+document.getElementById('file-input').addEventListener('change', function(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  document.getElementById('upload-screen').style.display = 'none';
+  document.getElementById('loading').style.display = 'flex';
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      const wb = XLSX.read(ev.target.result, { type:'binary' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const data = XLSX.utils.sheet_to_json(ws);
+      const pkgs = data.map((row,i) => ({
+        id: i+1,
+        tracking: String(row['SPX TN'] || row['tracking'] || `PKG-${i+1}`),
+        address: String(row['Destination Address'] || row['address'] || '').trim(),
+        neighborhood: String(row['Bairro'] || row['neighborhood'] || '').trim(),
+        lat: parseFloat(row['Latitude'] || row['lat'] || 0),
+        lng: parseFloat(row['Longitude'] || row['lng'] || 0),
+      })).filter(p => p.lat !== 0 && p.lng !== 0 && p.address);
+      setTimeout(() => {
+        document.getElementById('loading').style.display = 'none';
+        startApp(pkgs);
+      }, 300);
+    } catch(err) {
+      document.getElementById('loading').style.display = 'none';
+      alert('Erro ao ler o arquivo. Use um .xlsx válido da Shopee.');
+      document.getElementById('upload-screen').style.display = 'flex';
+    }
+  };
+  reader.readAsBinaryString(file);
+});
+</script>
+</body>
+</html>
